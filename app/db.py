@@ -1,99 +1,88 @@
-import os
 import sqlite3
+from contextlib import contextmanager
+
+from app.config import database_path
+
+SCHEMA = (
+    "CREATE TABLE IF NOT EXISTS groups (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT)",
+    "CREATE TABLE IF NOT EXISTS members (group_id INTEGER, name TEXT, position INTEGER)",
+    """CREATE TABLE IF NOT EXISTS expenses (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        group_id INTEGER,
+        payer TEXT,
+        amount TEXT,
+        description TEXT
+    )""",
+    "CREATE TABLE IF NOT EXISTS expense_shares (expense_id INTEGER, name TEXT, position INTEGER)",
+)
 
 
-def get_conn():
-    path = os.getenv("SPLITBILL_DB", os.getenv("DB_PATH", "splitbill.db"))
-    conn = sqlite3.connect(path)
+@contextmanager
+def connect():
+    conn = sqlite3.connect(database_path())
     conn.row_factory = sqlite3.Row
-    conn.execute(
-        """CREATE TABLE IF NOT EXISTS groups (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            name TEXT
-        )"""
-    )
-    conn.execute(
-        """CREATE TABLE IF NOT EXISTS members (
-            group_id INTEGER,
-            name TEXT,
-            position INTEGER
-        )"""
-    )
-    conn.execute(
-        """CREATE TABLE IF NOT EXISTS expenses (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            group_id INTEGER,
-            payer TEXT,
-            amount TEXT,
-            description TEXT
-        )"""
-    )
-    conn.execute(
-        """CREATE TABLE IF NOT EXISTS expense_shares (
-            expense_id INTEGER,
-            name TEXT,
-            position INTEGER
-        )"""
-    )
-    return conn
+    try:
+        for statement in SCHEMA:
+            conn.execute(statement)
+        yield conn
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _insert_names(conn, table, key_column, key, names):
+    for index, person in enumerate(names):
+        conn.execute(
+            f"INSERT INTO {table} ({key_column}, name, position) VALUES (?, ?, ?)",
+            (key, person, index),
+        )
 
 
 def insert_group(name, participants):
-    conn = get_conn()
-    conn.execute(f"INSERT INTO groups (name) VALUES ('{name}')")
-    group_id = conn.execute("SELECT last_insert_rowid() AS id").fetchone()["id"]
-    for index, person in enumerate(participants):
-        conn.execute(
-            f"INSERT INTO members (group_id, name, position) VALUES ({group_id}, '{person}', {index})"
-        )
-    conn.commit()
-    return group_id
+    with connect() as conn:
+        cursor = conn.execute("INSERT INTO groups (name) VALUES (?)", (name,))
+        _insert_names(conn, "members", "group_id", cursor.lastrowid, participants)
+        return cursor.lastrowid
 
 
 def get_group(group_id):
-    conn = get_conn()
-    row = conn.execute(f"SELECT id, name FROM groups WHERE id = {group_id}").fetchone()
-    if row is None:
-        return None
-    members = conn.execute(
-        f"SELECT name FROM members WHERE group_id = {group_id} ORDER BY position"
-    ).fetchall()
-    return {"id": row["id"], "name": row["name"], "participants": [item["name"] for item in members]}
+    with connect() as conn:
+        row = conn.execute("SELECT id, name FROM groups WHERE id = ?", (group_id,)).fetchone()
+        if row is None:
+            return None
+        members = conn.execute(
+            "SELECT name FROM members WHERE group_id = ? ORDER BY position", (group_id,)
+        ).fetchall()
+    return {"id": row["id"], "name": row["name"], "participants": [m["name"] for m in members]}
 
 
 def insert_expense(group_id, payer, amount, description, participants):
-    conn = get_conn()
-    conn.execute(
-        "INSERT INTO expenses (group_id, payer, amount, description) "
-        f"VALUES ({group_id}, '{payer}', '{amount}', '{description}')"
-    )
-    expense_id = conn.execute("SELECT last_insert_rowid() AS id").fetchone()["id"]
-    for index, person in enumerate(participants):
-        conn.execute(
-            "INSERT INTO expense_shares (expense_id, name, position) "
-            f"VALUES ({expense_id}, '{person}', {index})"
+    with connect() as conn:
+        cursor = conn.execute(
+            "INSERT INTO expenses (group_id, payer, amount, description) VALUES (?, ?, ?, ?)",
+            (group_id, payer, amount, description),
         )
-    conn.commit()
-    return expense_id
+        _insert_names(conn, "expense_shares", "expense_id", cursor.lastrowid, participants)
+        return cursor.lastrowid
 
 
 def list_expenses(group_id):
-    conn = get_conn()
-    rows = conn.execute(
-        f"SELECT id, payer, amount, description FROM expenses WHERE group_id = {group_id} ORDER BY id"
-    ).fetchall()
-    expenses = []
-    for row in rows:
-        shares = conn.execute(
-            f"SELECT name FROM expense_shares WHERE expense_id = {row['id']} ORDER BY position"
+    with connect() as conn:
+        rows = conn.execute(
+            "SELECT id, payer, amount, description FROM expenses WHERE group_id = ? ORDER BY id",
+            (group_id,),
         ).fetchall()
-        expenses.append(
-            {
-                "id": row["id"],
-                "payer": row["payer"],
-                "amount": row["amount"],
-                "description": row["description"],
-                "participants": [share["name"] for share in shares],
-            }
-        )
-    return expenses
+        return [_with_participants(conn, row) for row in rows]
+
+
+def _with_participants(conn, row):
+    shares = conn.execute(
+        "SELECT name FROM expense_shares WHERE expense_id = ? ORDER BY position", (row["id"],)
+    ).fetchall()
+    return {
+        "id": row["id"],
+        "payer": row["payer"],
+        "amount": row["amount"],
+        "description": row["description"],
+        "participants": [share["name"] for share in shares],
+    }
