@@ -20,16 +20,20 @@ def random_expenses(rng, members):
     return expenses
 
 
-def test_shares_always_add_up_and_favour_earlier_names():
+def test_shares_always_add_up_and_stay_within_one_rupee():
     rng = random.Random(1)
     for _ in range(500):
-        total, count = rng.randint(1, 10**7), rng.randint(1, 12)
-        shares = split_shares(total, count)
-        assert sum(shares) == total
-        assert all(share >= 0 for share in shares)
-        whole = shares[1:]
-        assert max(whole, default=0) - min(whole, default=0) in (0, 100)
-        assert shares[0] >= max(whole, default=0)
+        count = rng.randint(1, 12)
+        people = NAMES[: min(count, len(NAMES))]
+        counts = {}
+        for _ in range(rng.randint(1, 5)):
+            total = rng.randint(1, 10**7)
+            shares = split_shares(total, people, counts)
+            assert sum(shares) == total
+            assert all(share >= 0 for share in shares)
+            rest = shares[1:]
+            assert max(rest, default=0) - min(rest, default=0) <= 100
+        assert max(counts.values(), default=0) - min(counts.values(), default=0) <= len(people)
 
 
 def test_settlement_conserves_money_and_clears_every_balance():

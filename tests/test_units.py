@@ -28,17 +28,37 @@ def test_format_paise():
 
 
 @pytest.mark.parametrize(
-    "total, count, shares",
+    "total, shares",
     [
-        (10000, 3, [3400, 3300, 3300]),
-        (10000, 2, [5000, 5000]),
-        (1050, 2, [550, 500]),
-        (200, 3, [100, 100, 0]),
+        (10000, [3400, 3300, 3300]),
+        (500, [200, 200, 100]),
+        (1050, [450, 300, 300]),
+        (200, [100, 100, 0]),
     ],
 )
-def test_split_shares(total, count, shares):
-    assert split_shares(total, count) == shares
-    assert sum(split_shares(total, count)) == total
+def test_split_shares_first_bill(total, shares):
+    assert split_shares(total, ["A", "B", "C"], {}) == shares
+
+
+def test_leftover_rupees_rotate_to_the_smallest_count():
+    counts = {}
+    people = ["Dev", "Rhea", "Asha"]
+    assert split_shares(10000, people, counts) == [3400, 3300, 3300]
+    assert split_shares(10000, people, counts) == [3300, 3400, 3300]
+    assert split_shares(10000, people, counts) == [3300, 3300, 3400]
+    assert counts == {"Dev": 1, "Rhea": 1, "Asha": 1}
+
+
+def test_paise_do_not_change_the_count():
+    counts = {}
+    assert split_shares(1050, ["Rhea", "Dev"], counts) == [550, 500]
+    assert counts == {}
+
+
+def test_people_off_the_expense_are_skipped():
+    counts = {"A": 5}
+    assert split_shares(1000, ["A", "B", "C"], counts) == [300, 400, 300]
+    assert counts == {"A": 5, "B": 1}
 
 
 def test_empty_participants_means_everyone():
