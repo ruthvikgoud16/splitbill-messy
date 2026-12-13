@@ -10,7 +10,7 @@ def parse_amount(value):
     try:
         paise = Decimal(str(value).strip()) * 100
     except ArithmeticError:
-        raise BadInput("amount")
+        raise BadInput("amount") from None
     if not paise.is_finite() or paise <= 0 or paise != paise.to_integral_value():
         raise BadInput("amount")
     return int(paise)
